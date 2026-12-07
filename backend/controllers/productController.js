@@ -1,21 +1,10 @@
-import { sql } from "../config/db.js";
+import { productRepository } from "../repositories/index.js"; // ORM (Drizzle)
 
 // GET /api/products -> lista de productos guardados en PostgreSQL
 export const getProducts = async (req, res) => {
   try {
     const search = typeof req.query.search === "string" ? req.query.search.trim() : "";
-    const products = search
-      ? await sql`
-          SELECT id, name, price, image, created_at
-          FROM products
-          WHERE name ILIKE ${`%${search}%`}
-          ORDER BY created_at DESC, id DESC
-        `
-      : await sql`
-          SELECT id, name, price, image, created_at
-          FROM products
-          ORDER BY created_at DESC, id DESC
-        `;
+    const products = await productRepository.findAll(search);
     // Campo de datos acordado: "data" (lista vacía si no hay productos)
     res.status(200).json({ success: true, data: products });
   } catch (error) {
@@ -29,12 +18,8 @@ export const getProducts = async (req, res) => {
 export const createProduct = async (req, res) => {
   const { name, price, image } = req.body;
   try {
-    // Consulta parametrizada: los valores viajan como parámetros, no como texto del SQL
-    const [product] = await sql`
-      INSERT INTO products (name, price, image)
-      VALUES (${name}, ${price}, ${image})
-      RETURNING id, name, price, image, created_at
-    `;
+    // Drizzle genera un INSERT ... RETURNING parametrizado
+    const product = await productRepository.create({ name, price, image });
     res.status(201).json({ success: true, data: product });
   } catch (error) {
     console.error("Error en createProduct:", error.message);
@@ -48,12 +33,7 @@ export const updateProduct = async (req, res) => {
   const { id } = req.params;
   const { name, price, image } = req.body;
   try {
-    const [product] = await sql`
-      UPDATE products
-      SET name = ${name}, price = ${price}, image = ${image}
-      WHERE id = ${id}
-      RETURNING id, name, price, image, created_at
-    `;
+    const product = await productRepository.update(id, { name, price, image });
     if (!product) {
       return res.status(404).json({ success: false, message: "Producto no encontrado" });
     }
@@ -69,11 +49,7 @@ export const updateProduct = async (req, res) => {
 export const deleteProduct = async (req, res) => {
   const { id } = req.params;
   try {
-    const [product] = await sql`
-      DELETE FROM products
-      WHERE id = ${id}
-      RETURNING id, name, price, image, created_at
-    `;
+    const product = await productRepository.remove(id);
     if (!product) {
       return res.status(404).json({ success: false, message: "Producto no encontrado" });
     }

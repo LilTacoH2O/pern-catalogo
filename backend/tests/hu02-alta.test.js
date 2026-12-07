@@ -1,9 +1,10 @@
 import { jest, describe, it, expect, beforeEach } from "@jest/globals";
 import { authHeader } from "./helpers/auth.js"; // INV01: las rutas de escritura piden token
 
-// Se reemplaza la conexión a Neon por un simulador: las pruebas no tocan la base real
-const sql = jest.fn();
-jest.unstable_mockModule("../config/db.js", () => ({ sql }));
+// ORM · Se reemplazan los repositorios (Drizzle) por simuladores: las pruebas no tocan la base real
+import { repos, resetRepos } from "./helpers/repos.js";
+jest.unstable_mockModule("../repositories/index.js", () => repos);
+const { productRepository, userRepository } = repos;
 
 const { default: request } = await import("supertest");
 const { default: app } = await import("../app.js");
@@ -15,26 +16,26 @@ const valido = {
 };
 
 describe("HU02 · POST /api/products", () => {
-  beforeEach(() => sql.mockReset());
+  beforeEach(resetRepos);
 
   it("alta válida responde 201 y devuelve el producto creado", async () => {
-    sql.mockResolvedValueOnce([{ id: 5, name: "Lámpara de escritorio", price: "459.90", image: valido.image }]);
+    productRepository.create.mockResolvedValueOnce({ id: 5, name: "Lámpara de escritorio", price: "459.90", image: valido.image });
 
     const res = await request(app).post("/api/products").set(authHeader("editor")).send(valido);
 
     expect(res.status).toBe(201);
     expect(res.body.success).toBe(true);
     expect(res.body.data).toMatchObject({ id: 5, name: "Lámpara de escritorio" });
-    expect(sql).toHaveBeenCalledTimes(1);
+    expect(productRepository.create).toHaveBeenCalledTimes(1);
   });
 
   it("guarda el nombre sin espacios al inicio ni al final (DTO limpio)", async () => {
-    sql.mockResolvedValueOnce([{ id: 6 }]);
+    productRepository.create.mockResolvedValueOnce({ id: 6 });
 
     await request(app).post("/api/products").set(authHeader("editor")).send(valido);
 
-    const valores = sql.mock.calls[0].slice(1); // [name, price, image] parametrizados
-    expect(valores).toEqual(["Lámpara de escritorio", 459.9, valido.image]);
+    // El repositorio recibe el DTO ya limpio por Zod
+    expect(productRepository.create).toHaveBeenCalledWith({ name: "Lámpara de escritorio", price: 459.9, image: valido.image });
   });
 
   it("precio negativo responde 400 y no crea registro", async () => {
@@ -43,14 +44,14 @@ describe("HU02 · POST /api/products", () => {
     expect(res.status).toBe(400);
     expect(res.body.success).toBe(false);
     expect(res.body.errors[0].field).toBe("price");
-    expect(sql).not.toHaveBeenCalled();
+    expect(productRepository.create).not.toHaveBeenCalled();
   });
 
   it("precio no numérico responde 400 y no crea registro", async () => {
     const res = await request(app).post("/api/products").set(authHeader("editor")).send({ ...valido, price: "abc" });
 
     expect(res.status).toBe(400);
-    expect(sql).not.toHaveBeenCalled();
+    expect(productRepository.create).not.toHaveBeenCalled();
   });
 
   it("nombre con solo espacios responde 400", async () => {
@@ -58,7 +59,7 @@ describe("HU02 · POST /api/products", () => {
 
     expect(res.status).toBe(400);
     expect(res.body.errors[0].field).toBe("name");
-    expect(sql).not.toHaveBeenCalled();
+    expect(productRepository.create).not.toHaveBeenCalled();
   });
 
   it("imagen que no es URL responde 400", async () => {
@@ -66,6 +67,6 @@ describe("HU02 · POST /api/products", () => {
 
     expect(res.status).toBe(400);
     expect(res.body.errors[0].field).toBe("image");
-    expect(sql).not.toHaveBeenCalled();
+    expect(productRepository.create).not.toHaveBeenCalled();
   });
 });

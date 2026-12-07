@@ -3,8 +3,10 @@ import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { authHeader } from "./helpers/auth.js";
 
-const sql = jest.fn();
-jest.unstable_mockModule("../config/db.js", () => ({ sql }));
+// ORM · Repositorios simulados (Drizzle no se ejecuta en estas pruebas)
+import { repos, resetRepos } from "./helpers/repos.js";
+jest.unstable_mockModule("../repositories/index.js", () => repos);
+const { productRepository, userRepository } = repos;
 
 const { default: request } = await import("supertest");
 const { default: app } = await import("../app.js");
@@ -15,10 +17,10 @@ const admin = { id: 1, name: "Administrador", email: "admin@catalogo.test", pass
 const producto = { name: "Lámpara", price: 459.9, image: "https://placehold.co/600x400/png?text=Lampara" };
 
 describe("INV01 · Login con JWT", () => {
-  beforeEach(() => sql.mockReset());
+  beforeEach(resetRepos);
 
   it("credenciales correctas responden 200 con token y rol, sin exponer el hash", async () => {
-    sql.mockResolvedValueOnce([admin]);
+    userRepository.findByEmail.mockResolvedValueOnce(admin);
     const res = await request(app).post("/api/auth/login")
       .send({ email: "  ADMIN@catalogo.test ", password: "Clave-Segura-123" });
 
@@ -26,18 +28,18 @@ describe("INV01 · Login con JWT", () => {
     expect(res.body.data.user).toEqual({ id: 1, name: "Administrador", email: "admin@catalogo.test", role: "admin" });
     expect(jwt.verify(res.body.data.token, process.env.JWT_SECRET).role).toBe("admin");
     expect(JSON.stringify(res.body)).not.toContain("password_hash");
-    expect(sql.mock.calls[0].slice(1)).toEqual(["admin@catalogo.test"]); // correo normalizado y parametrizado
+    expect(userRepository.findByEmail).toHaveBeenCalledWith("admin@catalogo.test"); // correo normalizado
   });
 
   it("contraseña incorrecta responde 401", async () => {
-    sql.mockResolvedValueOnce([admin]);
+    userRepository.findByEmail.mockResolvedValueOnce(admin);
     const res = await request(app).post("/api/auth/login").send({ email: admin.email, password: "otra-clave" });
     expect(res.status).toBe(401);
     expect(res.body.message).toBe("Correo o contraseña incorrectos");
   });
 
   it("correo que no existe responde 401 con el mismo mensaje", async () => {
-    sql.mockResolvedValueOnce([]);
+    userRepository.findByEmail.mockResolvedValueOnce(null);
     const res = await request(app).post("/api/auth/login").send({ email: "nadie@catalogo.test", password: "x" });
     expect(res.status).toBe(401);
     expect(res.body.message).toBe("Correo o contraseña incorrectos");
@@ -46,15 +48,15 @@ describe("INV01 · Login con JWT", () => {
   it("correo con formato inválido responde 400 sin consultar la base", async () => {
     const res = await request(app).post("/api/auth/login").send({ email: "admin", password: "x" });
     expect(res.status).toBe(400);
-    expect(sql).not.toHaveBeenCalled();
+    expect(userRepository.findByEmail).not.toHaveBeenCalled();
   });
 });
 
 describe("INV01 · Rutas protegidas y roles", () => {
-  beforeEach(() => sql.mockReset());
+  beforeEach(resetRepos);
 
   it("la consulta del catálogo sigue siendo pública (200 sin token)", async () => {
-    sql.mockResolvedValueOnce([]);
+    productRepository.findAll.mockResolvedValueOnce([]);
     const res = await request(app).get("/api/products");
     expect(res.status).toBe(200);
   });
@@ -62,7 +64,7 @@ describe("INV01 · Rutas protegidas y roles", () => {
   it("alta sin token responde 401 y no toca la base", async () => {
     const res = await request(app).post("/api/products").send(producto);
     expect(res.status).toBe(401);
-    expect(sql).not.toHaveBeenCalled();
+    expect(productRepository.create).not.toHaveBeenCalled();
   });
 
   it("token alterado o expirado responde 401", async () => {
@@ -74,13 +76,14 @@ describe("INV01 · Rutas protegidas y roles", () => {
   });
 
   it("editor puede editar pero eliminar responde 403", async () => {
-    sql.mockResolvedValueOnce([{ id: 3, ...producto }]);
+    productRepository.update.mockResolvedValueOnce({ id: 3, ...producto });
     const editar = await request(app).put("/api/products/3").set(authHeader("editor")).send(producto);
     const eliminar = await request(app).delete("/api/products/3").set(authHeader("editor"));
 
     expect(editar.status).toBe(200);
     expect(eliminar.status).toBe(403);
-    expect(sql).toHaveBeenCalledTimes(1); // solo la edición llegó a la base
+    expect(productRepository.update).toHaveBeenCalledTimes(1);
+    expect(productRepository.remove).not.toHaveBeenCalled(); // la baja nunca llegó a la base
   });
 
   it("GET /api/auth/me devuelve la sesión del token", async () => {
