@@ -7,7 +7,8 @@ Práctica guiada de la Unidad 4 de Ingeniería de Software (TecNM Celaya). Es un
 |---|---|---|
 | Frontend | React + Vite, Zustand, Axios, React Router, Tailwind + DaisyUI | Presenta el catálogo y los formularios |
 | API REST | Node.js + Express, helmet, morgan, cors, dotenv, Zod, bcryptjs, jsonwebtoken | Valida la petición y el rol, ejecuta la operación y responde JSON |
-| Base de datos | PostgreSQL en Neon (`@neondatabase/serverless`) | Guarda productos y usuarios (con hash de contraseña) y aplica las restricciones del esquema |
+| Acceso a datos (ORM) | Drizzle ORM sobre `@neondatabase/serverless` | Traduce las operaciones de los repositorios a SQL parametrizado |
+| Base de datos | PostgreSQL en Neon | Guarda productos y usuarios (con hash de contraseña) y aplica las restricciones del esquema |
 
 **Aplicación publicada:** https://pern-catalogo.onrender.com
 
@@ -38,17 +39,19 @@ pern-catalogo/
 ├── backend/
 │   ├── app.js                 # configura Express (middlewares y rutas)
 │   ├── server.js              # arranca el servidor en PORT
-│   ├── config/db.js           # conexión a Neon con sql`...`
+│   ├── config/db.js           # conexión a Neon e instancia de Drizzle (db)
 │   ├── routes/productRoutes.js        # permisos por rol en cada ruta
 │   ├── routes/authRoutes.js           # /api/auth/login y /api/auth/me
 │   ├── controllers/productController.js
+│   ├── repositories/          # ORM: productRepository y userRepository (Drizzle)
 │   ├── controllers/authController.js  # bcrypt + JWT
 │   ├── dto/productDto.js      # esquema Zod de name, price e image
 │   ├── dto/loginDto.js        # esquema Zod de email y password
 │   ├── middleware/validate.js # validateBody (400 con detalle) y validateId
 │   ├── middleware/auth.js     # requireAuth (401) y requireRole (403)
 │   ├── scripts/createUsers.js # crea los usuarios de práctica (npm run users)
-│   ├── tests/                 # pruebas Jest + Supertest (HU02, HU03, HU04, INV01)
+│   ├── tests/                 # Jest + Supertest (API) y PGlite (repositorios ORM)
+│   ├── db/schema.js           # ORM: tablas products y users en Drizzle
 │   ├── db/schema.sql          # tabla products
 │   ├── db/seed.sql            # 2 productos de ejemplo
 │   ├── db/users.sql           # tabla users con rol
@@ -164,6 +167,17 @@ NODE_ENV=production npm start   # en PowerShell: $env:NODE_ENV="production"; npm
 
 y abrir http://localhost:3000.
 
+## Acceso a datos con ORM (Drizzle)
+
+El backend usa **Drizzle ORM** para hablar con PostgreSQL. El flujo es **ruta → middlewares → controlador → repositorio → Drizzle → Neon**:
+
+- `db/schema.js` describe las tablas `products` y `users` en JavaScript, con los mismos tipos y longitudes que `schema.sql` y `users.sql`.
+- `config/db.js` crea `db = drizzle(neon(DATABASE_URL), { schema })`.
+- `repositories/productRepository.js` y `repositories/userRepository.js` son la **única capa que consulta la base**: `findAll`, `create`, `update`, `remove`, `findByEmail` y `upsert`.
+- Los controladores ya no escriben SQL; llaman al repositorio. Si `update` o `remove` devuelven `null`, el controlador responde 404.
+
+Drizzle genera SQL **parametrizado** (por ejemplo `UPDATE "products" SET ... WHERE "products"."id" = $4 RETURNING ...`), así que sigue protegido contra inyección SQL. Las tablas se siguen creando con los scripts `.sql` en Neon; el esquema de Drizzle solo las describe, por lo que no hace falta migrar datos.
+
 ## API
 
 | Método | Ruta | Respuesta |
@@ -211,7 +225,7 @@ Si la base de datos falla, responde `500` con `{ "success": false, "message": "E
 
 - **HU01:** prueba manual en Postman (`GET http://localhost:3000/api/products`) con dos pruebas automáticas en Post-response, que verifican el estado 200 y que `data` sea una lista. Se ejecutó con 2 productos y con la tabla vacía, y se demostró en React.
 - **HU06:** probar en Postman con coincidencia (`?search=termo`), sin coincidencia y sin parámetro; la búsqueda se aplica desde el campo de la página principal.
-- **HU02 a HU04 e INV01:** pruebas automatizadas con Jest y Supertest. La base se simula, así que no se necesita Neon para correrlas:
+- **HU02 a HU04, INV01 y ORM:** pruebas automatizadas. Las de la API (Jest + Supertest) simulan los repositorios; las del ORM ejecutan Drizzle contra un PostgreSQL en memoria (PGlite). No se necesita Neon para correrlas:
 
 ```bash
 cd backend
@@ -221,11 +235,13 @@ npm test
 | Archivo | Casos | Qué verifica |
 |---|---|---|
 | `tests/hu02-alta.test.js` | 6 | Alta válida 201, DTO limpio, precio negativo o no numérico, nombre vacío e imagen inválida (400) |
-| `tests/hu03-editar.test.js` | 7 | Edición válida 200, consulta parametrizada, id inexistente 404, id no numérico y datos inválidos (400) |
+| `tests/hu03-editar.test.js` | 7 | Edición válida 200, el ORM recibe el DTO limpio y el id numérico, id inexistente 404, id no numérico y datos inválidos (400) |
 | `tests/hu04-eliminar.test.js` | 3 | Eliminación 200, id inexistente 404, id inválido 400 |
 | `tests/inv01-auth.test.js` | 9 | Login 200 sin exponer el hash, contraseña o correo incorrectos 401, correo inválido 400, consulta pública 200, sin token 401, token alterado o vencido 401, editor eliminando 403, `/me` 200 |
 
-Las pruebas firman sus propios tokens con un secreto de prueba (`tests/helpers/auth.js`). Resultado esperado: **25 pruebas pasan**.
+| `tests/orm-repositorios.test.js` | 9 | Drizzle contra PostgreSQL real en memoria: alta, orden, búsqueda ILIKE, intento de inyección SQL sin efecto, edición y baja con `null` si no existe, `CHECK` de precio y rol, upsert de usuarios |
+
+Las pruebas firman sus propios tokens con un secreto de prueba (`tests/helpers/auth.js`) y simulan los repositorios con `tests/helpers/repos.js`. Resultado esperado: **34 pruebas pasan**.
 
 ## Flujo de trabajo
 

@@ -1,7 +1,7 @@
 // Crea o actualiza los usuarios de práctica usando ADMIN_PASSWORD y EDITOR_PASSWORD.
 import bcrypt from "bcryptjs";
 import "dotenv/config";
-import { sql } from "../config/db.js";
+import { userRepository } from "../repositories/index.js"; // ORM (Drizzle)
 
 const usuarios = [
   {
@@ -28,13 +28,6 @@ for (const usuario of usuarios) {
 
 for (const usuario of usuarios) {
   const hash = await bcrypt.hash(usuario.password, 10);
-  await sql`
-    INSERT INTO users (name, email, password_hash, role)
-    VALUES (${usuario.name}, ${usuario.email}, ${hash}, ${usuario.role})
-    ON CONFLICT (email) DO UPDATE
-      SET name = EXCLUDED.name,
-          password_hash = EXCLUDED.password_hash,
-          role = EXCLUDED.role
-  `;
+  await userRepository.upsert({ name: usuario.name, email: usuario.email, password_hash: hash, role: usuario.role });
   console.log(`Usuario listo: ${usuario.email} (${usuario.role})`);
 }

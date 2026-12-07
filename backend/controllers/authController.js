@@ -1,6 +1,6 @@
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
-import { sql } from "../config/db.js";
+import { userRepository } from "../repositories/index.js"; // ORM (Drizzle)
 
 const CREDENCIALES_INVALIDAS = { success: false, message: "Correo o contraseña incorrectos" };
 
@@ -8,9 +8,7 @@ const CREDENCIALES_INVALIDAS = { success: false, message: "Correo o contraseña 
 export const login = async (req, res) => {
   const { email, password } = req.body; // ya validado por loginSchema
   try {
-    const [user] = await sql`
-      SELECT id, name, email, password_hash, role FROM users WHERE email = ${email}
-    `;
+    const user = await userRepository.findByEmail(email);
     // Mismo mensaje si el correo no existe o la contraseña no coincide
     if (!user || !(await bcrypt.compare(password, user.password_hash))) {
       return res.status(401).json(CREDENCIALES_INVALIDAS);
